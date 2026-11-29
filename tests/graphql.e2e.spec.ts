@@ -164,6 +164,16 @@ class OrdersResolver {
     }
     return 'ok';
   }
+
+  @Mutation(() => String)
+  @Idempotent()
+  timedOutOrder() {
+    // What @nestjs/resilience throws for a timeout in a GraphQL context: a code and `httpStatus`.
+    if (hit('timedOutOrder') === 1) {
+      throw new GraphQLError('The operation timed out', { extensions: { code: 'TIMEOUT', httpStatus: 504 } });
+    }
+    return 'ok';
+  }
 }
 
 /** Class-level: covers the root mutation, not the query or the nested field. */
@@ -397,6 +407,16 @@ describe('Idempotency (graphql, apollo on express)', () => {
     const retry = await gql(q, 'k1');
     expect(retry.body).toEqual({ data: { flakyOrder: 'ok' } });
     expect(state.calls.flakyOrder).toBe(2);
+  });
+
+  it('releases the key on a GraphQLError whose httpStatus is a 5xx, as @nestjs/resilience sends', async () => {
+    const q = 'mutation { timedOutOrder }';
+    const first = await gql(q, 'k1');
+    expect(first.body.errors[0].extensions).toMatchObject({ code: 'TIMEOUT', httpStatus: 504 });
+
+    const retry = await gql(q, 'k1');
+    expect(retry.body).toEqual({ data: { timedOutOrder: 'ok' } });
+    expect(state.calls.timedOutOrder).toBe(2);
   });
 
   it('falls back to the header when the idempotencyKey argument is empty', async () => {

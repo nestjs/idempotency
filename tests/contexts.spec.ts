@@ -261,6 +261,24 @@ describe('GraphqlContextAdapter', () => {
     expect(status()).toBe(500);
   });
 
+  it('stores a GraphQLError with the status in its httpStatus extension, as @nestjs/resilience and reject() set it', () => {
+    const status = (extensions: Record<string, unknown>) =>
+      adapter.captureError(new GraphQLError('No.', { extensions }), always)?.status;
+
+    expect(status({ code: 'TIMEOUT', httpStatus: 504 })).toBe(504);
+    expect(status({ code: 'CIRCUIT_OPEN', httpStatus: 503 })).toBe(503);
+    expect(status({ code: 'IDEMPOTENCY_KEY_IN_USE', httpStatus: 409 })).toBe(409);
+    expect(status({ code: 'FORBIDDEN', http: { status: 403 }, httpStatus: 401 })).toBe(403);
+    expect(status({ code: 'CARD_DECLINED', httpStatus: '504' })).toBe(400);
+    expect(status({ code: 'CARD_DECLINED', httpStatus: 200 })).toBe(400);
+    expect(status({ code: 'CARD_DECLINED', httpStatus: 600 })).toBe(400);
+  });
+
+  it('releases the key on a GraphQLError whose httpStatus is a 5xx, by the default storeIf', () => {
+    const error = new GraphQLError('The operation timed out', { extensions: { code: 'TIMEOUT', httpStatus: 504 } });
+    expect(adapter.captureError(error, { storeIf: (status) => status < 500 })).toBeNull();
+  });
+
   it('replays a stored GraphQLError with its message and extensions', async () => {
     const stored = adapter.captureError(new GraphQLError('Card declined', { extensions: { code: 'CARD_DECLINED' } }), always)!;
     expect(stored).toEqual({
