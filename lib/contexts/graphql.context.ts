@@ -111,8 +111,16 @@ export class GraphqlContextAdapter implements IdempotencyContextAdapter {
       // (BAD_USER_INPUT, a custom code). Without one, Apollo reports the error
       // as INTERNAL_SERVER_ERROR, so it is treated like any unknown error.
       const deliberate = typeof ext.code === 'string' && ext.code !== 'INTERNAL_SERVER_ERROR';
+      // `httpStatus` is the field this package's reject() and @nestjs/resilience
+      // set for one field's status (`extensions.http` applies to the whole response).
+      const httpStatus =
+        typeof ext.httpStatus === 'number' && ext.httpStatus >= 400 && ext.httpStatus <= 599
+          ? ext.httpStatus
+          : undefined;
       const status =
-        (ext.http as { status?: number } | undefined)?.status ?? (deliberate ? 400 : 500);
+        (ext.http as { status?: number } | undefined)?.status ??
+        httpStatus ??
+        (deliberate ? 400 : 500);
       if (!opts.storeIf(status, error)) {
         return null;
       }
