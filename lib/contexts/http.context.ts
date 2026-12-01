@@ -9,7 +9,6 @@ import { RouteParamtypes } from '@nestjs/common/enums/route-paramtypes.enum.js';
 import type { HttpAdapterHost } from '@nestjs/core';
 import { of, throwError, type Observable } from 'rxjs';
 import type { IdempotencyStoredResponse } from '../interfaces/idempotency-store.interface.js';
-import { REPLAYED_HEADER } from '../idempotency.constants.js';
 import { decodeResult, encodeResult, unreplayableReason } from '../utils/result.util.js';
 import {
   Unreplayable,
@@ -43,6 +42,8 @@ export class HttpContextAdapter implements IdempotencyContextAdapter {
   constructor(
     private readonly adapterHost: HttpAdapterHost,
     private readonly replayHeaders: string[],
+    private readonly replayedHeader: string,
+    private readonly retryAfterHeader: string,
   ) {}
 
   private get adapter() {
@@ -158,7 +159,7 @@ export class HttpContextAdapter implements IdempotencyContextAdapter {
     for (const [name, value] of Object.entries(stored.headers)) {
       this.adapter.setHeader(res, name, value as string);
     }
-    this.adapter.setHeader(res, REPLAYED_HEADER, 'true');
+    this.adapter.setHeader(res, this.replayedHeader, 'true');
 
     if (stored.error) {
       // Re-thrown through the app's exception filters, so a custom error
@@ -173,7 +174,7 @@ export class HttpContextAdapter implements IdempotencyContextAdapter {
   reject(context: ExecutionContext, rejection: IdempotencyRejection): Error {
     if (rejection.retryAfter !== undefined) {
       const res = context.switchToHttp().getResponse();
-      this.adapter.setHeader(res, 'Retry-After', String(rejection.retryAfter));
+      this.adapter.setHeader(res, this.retryAfterHeader, String(rejection.retryAfter));
     }
 
     return new HttpException(

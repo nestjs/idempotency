@@ -200,6 +200,39 @@ describe('IdempotencyModule registration', () => {
     }
   });
 
+  it('writes Idempotent-Replayed and Retry-After under the configured names', async () => {
+    const app = await start(
+      IdempotencyModule.forRoot({
+        replayedHeader: 'X-Idempotent-Replayed',
+        retryAfterHeader: 'X-Retry-After',
+      }),
+    );
+
+    calls.busy = 0;
+    gate = deferred();
+    try {
+      const post = () => request(app.getHttpServer()).post('/payments').set('Idempotency-Key', 'k1');
+      await post();
+      const retry = await post();
+      expect(retry.headers['x-idempotent-replayed']).toBe('true');
+      expect(retry.headers['idempotent-replayed']).toBeUndefined();
+
+      const busy = () => request(app.getHttpServer()).post('/payments/busy').set('Idempotency-Key', 'k2');
+      const first = busy().then((r) => r);
+      await until(() => calls.busy === 1);
+      const dup = await busy();
+      expect(dup.status).toBe(409);
+      expect(dup.headers['x-retry-after']).toBe('3');
+      expect(dup.headers['retry-after']).toBeUndefined();
+
+      gate.resolve();
+      expect((await first).status).toBe(201);
+    } finally {
+      gate.resolve();
+      delete calls.busy;
+    }
+  });
+
   it('fails at startup when `store` is passed as an option, pointing at registerSource()', async () => {
     const message =
       'IdempotencyModule: `store` is not a module option. Register the store instead: a provider that ' +

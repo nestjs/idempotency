@@ -92,8 +92,9 @@ export interface IdempotentOptions {
   maxLockHold?: Duration;
   /**
    * How long a client should wait after `IDEMPOTENCY_KEY_IN_USE` before it
-   * asks again. Sent in whole seconds, rounded up: the `Retry-After` header
-   * (HTTP), `retryAfter` in the error (GraphQL, RPC). Default `'1s'`.
+   * asks again. Sent in whole seconds, rounded up: the `retryAfterHeader`
+   * response header (`Retry-After` unless renamed) on HTTP, and `retryAfter`
+   * in the error (GraphQL, RPC). Default `'1s'`.
    */
   retryAfter?: Duration;
   /**

@@ -23,6 +23,16 @@ export interface IdempotencyModuleOptions extends IdempotentOptions {
    */
   header?: string;
   /**
+   * The response header set to `true` when a stored result is replayed
+   * (HTTP). Default `Idempotent-Replayed`.
+   */
+  replayedHeader?: string;
+  /**
+   * The response header naming how long to wait after `IDEMPOTENCY_KEY_IN_USE`,
+   * in whole seconds (HTTP). Default `Retry-After`.
+   */
+  retryAfterHeader?: string;
+  /**
    * Response headers captured and replayed in addition to the defaults
    * (`location`, `content-type`, `content-language`, `content-location`, `etag`,
    * `last-modified`).

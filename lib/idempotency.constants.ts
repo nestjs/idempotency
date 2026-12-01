@@ -4,6 +4,10 @@ export const DEFAULT_MAX_LOCK_HOLD = 60 * 60 * 1000;
 export const DEFAULT_STORE_TIMEOUT = 10 * 1000;
 export const DEFAULT_RETRY_AFTER = 1000;
 export const DEFAULT_HEADER = 'Idempotency-Key';
+/** Response header set to `true` when a stored result is replayed. */
+export const DEFAULT_REPLAYED_HEADER = 'Idempotent-Replayed';
+/** Response header naming how long to wait after a key is still in use. */
+export const DEFAULT_RETRY_AFTER_HEADER = 'Retry-After';
 /** The default payload property (rpc) and argument (graphql) holding the key. */
 export const DEFAULT_KEY_FIELD = 'idempotencyKey';
 /**
@@ -36,7 +40,6 @@ export const NEVER_REPLAYED_HEADERS = new Set([
   'te',
   'date',
 ]);
-export const REPLAYED_HEADER = 'Idempotent-Replayed';
 export const MAX_KEY_LENGTH = 255;
 
 export const IDEMPOTENT_METADATA = 'nestjs:idempotent';

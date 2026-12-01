@@ -48,7 +48,9 @@ import {
   DEFAULT_LOCK_TTL,
   DEFAULT_MAX_LOCK_HOLD,
   DEFAULT_REPLAY_HEADERS,
+  DEFAULT_REPLAYED_HEADER,
   DEFAULT_RETRY_AFTER,
+  DEFAULT_RETRY_AFTER_HEADER,
   DEFAULT_STORE_TIMEOUT,
   DEFAULT_TTL,
   MAX_KEY_LENGTH,
@@ -147,7 +149,12 @@ export class IdempotencyInterceptor
     assertReplayHeaders(replayHeaders);
 
     this.adapters = {
-      http: new HttpContextAdapter(adapterHost, replayHeaders),
+      http: new HttpContextAdapter(
+        adapterHost,
+        replayHeaders,
+        options.replayedHeader ?? DEFAULT_REPLAYED_HEADER,
+        options.retryAfterHeader ?? DEFAULT_RETRY_AFTER_HEADER,
+      ),
       graphql: new GraphqlContextAdapter(),
       rpc: new RpcContextAdapter(),
     };
