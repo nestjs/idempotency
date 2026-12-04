@@ -63,7 +63,7 @@
     "@nestjs/microservices": "12.6.3",
     "@nestjs/platform-express": "12.6.3",
     "@nestjs/platform-fastify": "12.6.3",
-    "@nestjs/resilience": "0.0.3",
+    "@nestjs/resilience": "1.0.0",
     "@nestjs/testing": "12.6.3",
     "@types/node": "26.6.11",
     "@types/pg": "8.23.1",
