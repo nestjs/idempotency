@@ -139,18 +139,28 @@ export class HttpContextAdapter implements IdempotencyContextAdapter {
       return null;
     }
 
+    this.captureHeaders(res, headers);
+    return { status, headers, body: encodeResult(value) };
+  }
+
+  captureError(error: unknown, opts: CaptureOptions, context: ExecutionContext) {
+    const captured = captureHttpOrUnknownError(error, opts);
+    if (captured) {
+      // A replayed error has the stored body, so it keeps the headers that
+      // describe it too: the Content-Language of a translated message.
+      this.captureHeaders(context.switchToHttp().getResponse(), captured.headers);
+    }
+    return captured;
+  }
+
+  /** Adds the `replayHeaders` the response has to `headers`, without overwriting any. */
+  private captureHeaders(res: unknown, headers: IdempotencyStoredResponse['headers']) {
     for (const name of this.replayHeaders) {
       const v = this.adapter.getHeader(res, name);
       if (v !== undefined && v !== null && headers[name] === undefined) {
         headers[name] = Array.isArray(v) ? v.map(String) : String(v);
       }
     }
-
-    return { status, headers, body: encodeResult(value) };
-  }
-
-  captureError(error: unknown, opts: CaptureOptions) {
-    return captureHttpOrUnknownError(error, opts);
   }
 
   replay(context: ExecutionContext, stored: IdempotencyStoredResponse): Observable<unknown> {

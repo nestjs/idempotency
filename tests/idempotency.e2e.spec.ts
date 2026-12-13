@@ -140,6 +140,21 @@ class OrdersController {
     return { message: language === 'pl' ? 'Dziękujemy' : 'Thank you' };
   }
 
+  @Post('localized-error')
+  @Idempotent()
+  localizedError(@Headers('accept-language') language: string) {
+    hit('localized-error');
+    throw new BadRequestException(language === 'pl' ? 'Brak środków' : 'Insufficient funds');
+  }
+
+  @Post('conflict')
+  @Idempotent()
+  conflict(@Res({ passthrough: true }) res: any) {
+    hit('conflict');
+    res.header('Location', '/orders/ord_7');
+    throw new HttpException('The order already exists', 409);
+  }
+
   @Post('denied')
   @Idempotent()
   denied() {
@@ -315,7 +330,10 @@ class AppModule implements NestModule {
         res.setHeader('Content-Language', req.headers['accept-language'] ?? 'en');
         next();
       })
-      .forRoutes({ path: 'orders/localized', method: RequestMethod.POST });
+      .forRoutes(
+        { path: 'orders/localized', method: RequestMethod.POST },
+        { path: 'orders/localized-error', method: RequestMethod.POST },
+      );
   }
 }
 
@@ -629,6 +647,35 @@ describe.each(adapters.map((a) => a.name))('Idempotency (%s)', (adapter) => {
     expect(retry.headers['idempotent-replayed']).toBe('true');
     expect(retry.body).toEqual({ message: 'Dziękujemy' });
     expect(retry.headers['content-language']).toBe('pl');
+  });
+
+  it("replays a stored error's Content-Language, not the retry's", async () => {
+    const first = await post('/orders/localized-error', 'k1').set('Accept-Language', 'pl');
+    expect(first.status).toBe(400);
+    expect(first.headers['content-language']).toBe('pl');
+
+    const retry = await post('/orders/localized-error', 'k1').set('Accept-Language', 'en');
+
+    expect(retry.headers['idempotent-replayed']).toBe('true');
+    expect(retry.status).toBe(400);
+    expect(retry.body).toEqual(first.body);
+    expect(retry.body.message).toBe('Brak środków');
+    expect(retry.headers['content-language']).toBe('pl');
+    expect(state.calls['localized-error']).toBe(1);
+  });
+
+  it('replays the allowlisted headers a handler set before it threw', async () => {
+    const first = await post('/orders/conflict', 'k1');
+    expect(first.status).toBe(409);
+    expect(first.headers.location).toBe('/orders/ord_7');
+
+    const retry = await post('/orders/conflict', 'k1');
+
+    expect(retry.headers['idempotent-replayed']).toBe('true');
+    expect(retry.status).toBe(409);
+    expect(retry.body).toEqual(first.body);
+    expect(retry.headers.location).toBe('/orders/ord_7');
+    expect(state.calls.conflict).toBe(1);
   });
 
   it('replays @HttpCode() and @Header() values', async () => {

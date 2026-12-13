@@ -519,7 +519,7 @@ export class IdempotencyInterceptor
           }
         },
         error: (err) => {
-          const outcome = streaming ? undefined : outcomeOf(() => adapter.captureError(err, opts));
+          const outcome = streaming ? undefined : outcomeOf(() => adapter.captureError(err, opts, context));
           void record(outcome).then(() => subscriber.error(err));
         },
         complete: () => {
