@@ -103,7 +103,11 @@ export interface IdempotencyContextAdapter {
   /** Appended to the store key (GraphQL: the field path; RPC: the handler). */
   keySuffix?(context: ExecutionContext): string | undefined;
   captureSuccess(context: ExecutionContext, value: unknown, opts: CaptureOptions): Capture;
-  captureError(error: unknown, opts: CaptureOptions): IdempotencyStoredResponse | null;
+  captureError(
+    error: unknown,
+    opts: CaptureOptions,
+    context: ExecutionContext,
+  ): IdempotencyStoredResponse | null;
   replay(context: ExecutionContext, stored: IdempotencyStoredResponse): Observable<unknown>;
   reject(context: ExecutionContext, rejection: IdempotencyRejection): Error;
 }
