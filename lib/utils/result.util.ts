@@ -28,15 +28,33 @@ export function unreplayableReason(value: unknown): string | undefined {
   if (typeof value !== 'object' || value === null) {
     return undefined;
   }
+  const stream = streamKind(value);
+  if (stream) {
+    return `it returned ${stream}`;
+  }
+  // A stream that an interceptor wrapped (`{ data: stream }`): the router
+  // sends the stream in place of the object, which as JSON would be `{}`.
+  const proto = Object.getPrototypeOf(value);
+  if ((proto === Object.prototype || proto === null) && Object.values(value).some(streamKind)) {
+    return 'it returned an object that holds a stream';
+  }
+  return undefined;
+}
+
+/** What kind of stream `value` is, if it is one. */
+function streamKind(value: unknown): string | undefined {
+  if (typeof value !== 'object' || value === null) {
+    return undefined;
+  }
   // A web `Response`, whose body the router streams: as JSON, it would be `{}`.
   if (Object.prototype.toString.call(value) === '[object Response]') {
-    return 'it returned a web Response';
+    return 'a web Response';
   }
   if (typeof (value as { pipe?: unknown }).pipe === 'function') {
-    return 'it returned a stream';
+    return 'a stream';
   }
   if (typeof (value as AsyncIterable<unknown>)[Symbol.asyncIterator] === 'function') {
-    return 'it returned an async iterable';
+    return 'an async iterable';
   }
   return undefined;
 }

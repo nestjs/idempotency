@@ -201,6 +201,9 @@ describe('unreplayableReason()', () => {
     expect(unreplayableReason(Readable.from([]))).toBe('it returned a stream');
     expect(unreplayableReason(pages())).toBe('it returned an async iterable');
     expect(unreplayableReason(new Response('x'))).toBe('it returned a web Response');
+    expect(unreplayableReason({ data: Readable.from([]) })).toBe('it returned an object that holds a stream');
+    expect(unreplayableReason({ data: pages() })).toBe('it returned an object that holds a stream');
+    expect(unreplayableReason({ data: new Response('x') })).toBe('it returned an object that holds a stream');
   });
 
   it('accepts plain values, including null and Buffers', () => {

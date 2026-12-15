@@ -21,6 +21,9 @@ import {
   Res,
   Sse,
   StreamableFile,
+  UseInterceptors,
+  type CallHandler,
+  type NestInterceptor,
   type HttpExceptionOptions,
   type INestApplication,
 } from '@nestjs/common';
@@ -44,7 +47,8 @@ const { version: nestVersion } = createRequire(import.meta.url)(
   '@nestjs/common/package.json',
 ) as { version: string };
 const [nestMajor, nestMinor] = nestVersion.split('.').map(Number);
-// NestJS answers a web Response returned from a handler from 12.4 on.
+// NestJS answers a web Response returned from a handler, and sends a stream
+// an interceptor wrapped, from 12.4 on.
 const answersWebResponses =
   nestMajor > 12 || (nestMajor === 12 && nestMinor >= 4);
 
@@ -73,6 +77,13 @@ class DeniedFilter implements ExceptionFilter {
   catch(_error: DeniedError, host: ArgumentsHost) {
     const exception = new ForbiddenException();
     this.adapterHost.httpAdapter.reply(host.switchToHttp().getResponse(), exception.getResponse(), 403);
+  }
+}
+
+/** Wraps every result in an envelope, as a response-transform interceptor does. */
+class EnvelopeInterceptor implements NestInterceptor {
+  intercept(_context: unknown, next: CallHandler) {
+    return next.handle().pipe(map((data) => ({ data })));
   }
 }
 
@@ -243,6 +254,13 @@ class OrdersController {
   webResponse() {
     const n = hit('web-response');
     return new Response(`receipt-${n}`, { status: 202, headers: { 'content-type': 'text/plain' } });
+  }
+
+  @Post('wrapped-stream')
+  @Idempotent()
+  @UseInterceptors(EnvelopeInterceptor)
+  wrappedStream() {
+    return Readable.from([`receipt-${hit('wrapped-stream')}`]);
   }
 
   @Post('last')
@@ -787,6 +805,18 @@ describe.each(adapters.map((a) => a.name))('Idempotency (%s)', (adapter) => {
     expect(retry.status).toBe(202);
     expect(retry.text).toBe('receipt-2');
     expect(state.calls['web-response']).toBe(2);
+    expect(store.size).toBe(0);
+  });
+
+  it('does not cache a stream that an interceptor wrapped, and releases the key', async ({ skip }) => {
+    skip(!answersWebResponses, 'NestJS sends a wrapped stream from 12.4 on');
+    const first = await post('/orders/wrapped-stream', 'k1');
+    expect(first.text).toBe('receipt-1');
+
+    const retry = await post('/orders/wrapped-stream', 'k1');
+    expect(retry.headers['idempotent-replayed']).toBeUndefined();
+    expect(retry.text).toBe('receipt-2');
+    expect(state.calls['wrapped-stream']).toBe(2);
     expect(store.size).toBe(0);
   });
 });
