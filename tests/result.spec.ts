@@ -4,6 +4,7 @@
  */
 import { StreamableFile } from '@nestjs/common';
 import { Readable } from 'node:stream';
+import { of } from 'rxjs';
 import { UnreplayableResult } from '../lib/errors/unreplayable-result.error.js';
 import { decodeResult, encodeResult, unreplayableReason } from '../lib/utils/result.util.js';
 
@@ -201,6 +202,16 @@ describe('unreplayableReason()', () => {
     expect(unreplayableReason(Readable.from([]))).toBe('it returned a stream');
     expect(unreplayableReason(pages())).toBe('it returned an async iterable');
     expect(unreplayableReason(new Response('x'))).toBe('it returned a web Response');
+    expect(unreplayableReason({ data: Readable.from([]) })).toBe('it returned an object that holds a stream');
+    expect(unreplayableReason({ data: pages() })).toBe('it returned an object that holds a stream');
+    expect(unreplayableReason({ data: new Response('x') })).toBe('it returned an object that holds a stream');
+  });
+
+  it('accepts an object that holds something the router sends as JSON', () => {
+    const at = { pipe: () => at, toJSON: () => '2026-12-17T10:00:00.000Z' };
+
+    expect(unreplayableReason({ data: of(1) })).toBeUndefined();
+    expect(unreplayableReason({ n: 1, at })).toBeUndefined();
   });
 
   it('accepts plain values, including null and Buffers', () => {
