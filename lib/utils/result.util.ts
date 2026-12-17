@@ -33,12 +33,31 @@ export function unreplayableReason(value: unknown): string | undefined {
     return `it returned ${stream}`;
   }
   // A stream that an interceptor wrapped (`{ data: stream }`): the router
-  // sends the stream in place of the object, which as JSON would be `{}`.
+  // sends the stream in place of the object, so the object isn't what went out.
   const proto = Object.getPrototypeOf(value);
-  if ((proto === Object.prototype || proto === null) && Object.values(value).some(streamKind)) {
+  if ((proto === Object.prototype || proto === null) && Object.values(value).some(isStreamingBody)) {
     return 'it returned an object that holds a stream';
   }
   return undefined;
+}
+
+/**
+ * What the router sends in place of a plain object that holds it, by its own
+ * rule: a web `Response`, or an async iterable that isn't a thenable. Anything
+ * else in the object (an Observable, a value with a `pipe()` of its own) goes
+ * out as JSON, so the object can be stored.
+ */
+function isStreamingBody(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  if (Object.prototype.toString.call(value) === '[object Response]') {
+    return true;
+  }
+  return (
+    typeof (value as AsyncIterable<unknown>)[Symbol.asyncIterator] === 'function' &&
+    typeof (value as { then?: unknown }).then !== 'function'
+  );
 }
 
 /** What kind of stream `value` is, if it is one. */
