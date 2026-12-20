@@ -53,6 +53,18 @@ describe('canonicalJson', () => {
     expect(typeof canonicalJson(Symbol('x'))).toBe('string');
   });
 
+  it.each([
+    ['arrays', '[', ']'],
+    ['objects', '{"a":', '}'],
+  ])('reaches the bottom of 50,000 nested %s without overflowing the stack', (_, open, close) => {
+    // What a body parser hands over: `JSON.parse` has no nesting limit of its own.
+    const [one, two] = [1, 2].map((leaf) =>
+      JSON.parse(open.repeat(50_000) + leaf + close.repeat(50_000)),
+    );
+
+    expect(canonicalJson(one)).not.toBe(canonicalJson(two));
+  });
+
   it('keeps a missing payload apart from an empty string or null', () => {
     const values = [undefined, '', null, {}, []].map(canonicalJson);
     expect(new Set(values).size).toBe(values.length);
