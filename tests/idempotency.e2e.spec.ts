@@ -70,6 +70,18 @@ class DeniedError extends Error {
   readonly status = 403;
 }
 
+/**
+ * An HTTP client's error (`HttpResponseError` of `@nestjs/http-client`, axios):
+ * `status` is what the server it called answered, and Nest answers a 500.
+ */
+class UpstreamError extends Error {
+  readonly headers = {};
+
+  constructor(readonly status: number) {
+    super(`The payment provider answered ${status}`);
+  }
+}
+
 @Catch(DeniedError)
 class DeniedFilter implements ExceptionFilter {
   constructor(private readonly adapterHost: HttpAdapterHost) {}
@@ -171,6 +183,17 @@ class OrdersController {
   denied() {
     hit('denied');
     throw new DeniedError('Not your order');
+  }
+
+  @Post('upstream')
+  @Idempotent()
+  upstream() {
+    const n = hit('upstream');
+    if (state.failNext > 0) {
+      state.failNext--;
+      throw new UpstreamError(404);
+    }
+    return { attempt: n };
   }
 
   @Post('flaky')
@@ -520,6 +543,16 @@ describe.each(adapters.map((a) => a.name))('Idempotency (%s)', (adapter) => {
     expect(retry.body).toEqual({ attempt: 2 });
     expect(retry.headers['idempotent-replayed']).toBeUndefined();
     expect(state.calls.flaky).toBe(2);
+  });
+
+  it('releases the key when a server the handler called answered with a 4xx', async () => {
+    state.failNext = 1;
+    expect((await post('/orders/upstream', 'k1')).status).toBe(500);
+
+    const retry = await post('/orders/upstream', 'k1');
+    expect(retry.status).toBe(201);
+    expect(retry.body).toEqual({ attempt: 2 });
+    expect(retry.headers['idempotent-replayed']).toBeUndefined();
   });
 
   it('isolates scopes: two users with the same key', async () => {
@@ -906,7 +939,7 @@ describe('capturing an error that is not an HttpException', () => {
     });
 
     expect(capture({ statusCode: 404 })).toMatchObject({ status: 404, body: { message: 'Not Found', statusCode: 404 } });
-    expect(capture({ status: 429 })).toMatchObject({ status: 429, body: { message: 'Too Many Requests', statusCode: 429 } });
+    expect(capture({ status: 423 })).toMatchObject({ status: 423, body: { message: 'Locked', statusCode: 423 } });
   });
 
   it('asks storeIf about that status, with the original error', () => {
@@ -914,6 +947,21 @@ describe('capturing an error that is not an HttpException', () => {
     const storeIf = vi.fn(() => false);
     expect(capture(error, storeIf)).toBeNull();
     expect(storeIf).toHaveBeenCalledWith(403, error);
+  });
+
+  it('treats the 4xx of a server the handler called as a 500: a 408 or 429, or an error with the response or request', () => {
+    const upstream = [
+      { status: 408 },
+      { statusCode: 429 },
+      new UpstreamError(404),
+      { status: 401, request: {} },
+      { status: 422, response: {} },
+      { statusCode: 404, rawResponse: {} },
+      { statusCode: 404, responseHeaders: {} },
+    ];
+    for (const error of upstream) {
+      expect(capture(error)).toMatchObject({ status: 500, body: { statusCode: 500, message: 'Internal server error' } });
+    }
   });
 
   it('treats anything else as a 500: no status, a 5xx one, or one that is not a number', () => {

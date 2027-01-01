@@ -11,7 +11,6 @@ import {
   NotFoundException,
   PayloadTooLargeException,
   PreconditionFailedException,
-  RequestTimeoutException,
   UnauthorizedException,
   UnprocessableEntityException,
   UnsupportedMediaTypeException,
@@ -134,7 +133,8 @@ export function pick(data: unknown, path: string): unknown {
  * (`AuthenticationError`, `AuthorizationError`), and the package that owns
  * it turns it into Nest's exception for that status, possibly in an
  * interceptor outside this one: it is captured as that exception, with
- * Nest's default body. Any other error as a 500 (if stored at all).
+ * Nest's default body. Any other error as a 500 (if stored at all), also
+ * one that reports the answer of a server the handler called.
  */
 export function captureHttpOrUnknownError(
   error: unknown,
@@ -178,7 +178,6 @@ const NEST_EXCEPTIONS: Record<number, new () => HttpException> = {
   404: NotFoundException,
   405: MethodNotAllowedException,
   406: NotAcceptableException,
-  408: RequestTimeoutException,
   409: ConflictException,
   410: GoneException,
   412: PreconditionFailedException,
@@ -189,6 +188,19 @@ const NEST_EXCEPTIONS: Record<number, new () => HttpException> = {
   422: UnprocessableEntityException,
 };
 
+/** What HTTP clients and SDKs keep on an error for a response they got. */
+const UPSTREAM_KEYS = ['headers', 'request', 'response', 'rawResponse', 'responseHeaders'];
+
+/**
+ * Whether the 4xx of an error is the answer of a server the handler called
+ * (`HttpResponseError`, axios, an SDK), not the app's: Nest answers such an
+ * error with a 500, and a retry can succeed. A 408 or 429 means that server
+ * is pushing back, whatever the error looks like, as in `@nestjs/resilience`.
+ */
+function isUpstreamError(error: object, status: number): boolean {
+  return status === 408 || status === 429 || UPSTREAM_KEYS.some((key) => key in error);
+}
+
 /** The `HttpException` for an error with a numeric 4xx `status` or `statusCode`, if it has one. */
 function clientErrorException(error: unknown): HttpException | undefined {
   if (typeof error !== 'object' || error === null) {
@@ -198,6 +210,9 @@ function clientErrorException(error: unknown): HttpException | undefined {
   const { status, statusCode } = error as { status?: unknown; statusCode?: unknown };
   const code = typeof status === 'number' ? status : statusCode;
   if (typeof code !== 'number' || !Number.isInteger(code) || code < 400 || code > 499) {
+    return undefined;
+  }
+  if (isUpstreamError(error, code)) {
     return undefined;
   }
 
