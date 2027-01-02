@@ -2,11 +2,13 @@ import { ApolloDriver, type ApolloDriverConfig } from '@nestjs/apollo';
 import { BadRequestException, Module, type INestApplication } from '@nestjs/common';
 import {
   Args,
+  createUnionType,
   Field,
   GraphQLISODateTime,
   GraphQLModule,
   ID,
   Int,
+  InterfaceType,
   Mutation,
   ObjectType,
   Parent,
@@ -61,6 +63,42 @@ class Charge {
     return `${(this.cents / 100).toFixed(2)} EUR`;
   }
 }
+
+/** Types that Nest tells apart by the class of the value, by default. */
+@InterfaceType()
+abstract class Payment {
+  @Field(() => ID) id!: string;
+}
+
+@ObjectType({ implements: () => Payment })
+class CardPayment extends Payment {
+  @Field() last4!: string;
+
+  describe() {
+    return `Card ending in ${this.last4}`;
+  }
+}
+
+@ObjectType({ implements: () => Payment })
+class CashPayment extends Payment {
+  @Field(() => Int) given!: number;
+}
+
+@ObjectType()
+class Declined {
+  @Field() reason!: string;
+}
+
+const CheckoutResult = createUnionType({
+  name: 'CheckoutResult',
+  types: () => [CardPayment, Declined] as const,
+});
+
+const RefundResult = createUnionType({
+  name: 'RefundResult',
+  types: () => [CardPayment, Declined] as const,
+  resolveType: (value) => (value instanceof CardPayment ? CardPayment : Declined),
+});
 
 /**
  * What graphql-scalars' BigInt does: parses to a `bigint`. Built from the
@@ -149,6 +187,27 @@ class OrdersResolver {
     return new Charge(`ch_${hit('charge')}`, 1250);
   }
 
+  @Mutation(() => [Payment])
+  @Idempotent()
+  splitPayment(): Payment[] {
+    return [
+      Object.assign(new CardPayment(), { id: `card_${hit('splitPayment')}`, last4: '4242' }),
+      Object.assign(new CashPayment(), { id: 'cash_1', given: 20 }),
+    ];
+  }
+
+  @Mutation(() => CheckoutResult)
+  @Idempotent()
+  checkout(): typeof CheckoutResult {
+    return Object.assign(new CardPayment(), { id: `card_${hit('checkout')}`, last4: '4242' });
+  }
+
+  @Mutation(() => RefundResult)
+  @Idempotent()
+  refund(): typeof RefundResult {
+    return Object.assign(new CardPayment(), { id: `card_${hit('refund')}`, last4: '4242' });
+  }
+
   @Mutation(() => String)
   @Idempotent()
   transfer(@Args('amount', { type: () => BigIntScalar }) amount: bigint) {
@@ -173,6 +232,14 @@ class OrdersResolver {
       throw new GraphQLError('The operation timed out', { extensions: { code: 'TIMEOUT', httpStatus: 504 } });
     }
     return 'ok';
+  }
+}
+
+@Resolver(() => CardPayment)
+class CardPaymentResolver {
+  @ResolveField(() => String)
+  label(@Parent() payment: CardPayment) {
+    return payment.describe();
   }
 }
 
@@ -213,7 +280,7 @@ const store = new InMemoryIdempotencyStore();
     }),
     IdempotencyModule.forRoot(),
   ],
-  providers: [OrdersResolver, CardsResolver, registered(store)],
+  providers: [OrdersResolver, CardPaymentResolver, CardsResolver, registered(store)],
 })
 class GraphqlAppModule {}
 
@@ -385,6 +452,26 @@ describe('Idempotency (graphql, apollo on express)', () => {
     const retry = await gql(q, 'k1');
     expect(retry.body).toEqual(first.body);
     expect(state.calls.charge).toBe(1);
+  });
+
+  it.each([
+    ['an interface', 'splitPayment', '... on CashPayment { given }'],
+    ['a union', 'checkout', '... on Declined { reason }'],
+    ['a union with a resolveType() that tests the class', 'refund', '... on Declined { reason }'],
+  ])('replays %s as the type of the class the resolver returned', async (_, field, other) => {
+    const q = `mutation { ${field} { __typename ... on CardPayment { id last4 label } ${other} } }`;
+
+    const first = await gql(q, `gql-${field}`);
+    const replay = await gql(q, `gql-${field}`);
+
+    expect([first.body.data[field]].flat()[0]).toEqual({
+      __typename: 'CardPayment',
+      id: 'card_1',
+      last4: '4242',
+      label: 'Card ending in 4242',
+    });
+    expect(replay.body).toEqual(first.body);
+    expect(state.calls[field]).toBe(1);
   });
 
   it('fingerprints BigInt arguments', async () => {

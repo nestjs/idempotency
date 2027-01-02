@@ -16,9 +16,15 @@ import { UnreplayableResult } from '../errors/unreplayable-result.error.js';
  * applied, a class instance keeps its own enumerable properties (not its
  * prototype's getters and methods), and `undefined`, functions and symbols
  * are left out of objects. In strict mode, a class instance also keeps the
- * values of its prototype's getters.
+ * values of its prototype's getters, and the name of its class if `classes`
+ * has it, so that it is restored as an instance.
  */
 const TYPE = '__idempotencyType';
+/** Next to an instance's own members, so that a version that doesn't know it restores those. */
+const CLASS = '__idempotencyClass';
+
+/** The classes whose instances a replay restores, by the name a record has for them. */
+export type ResultClasses = ReadonlyMap<string, Function>;
 
 /** Why a result, as returned, can't be stored and replayed; `undefined` if it can. */
 export function unreplayableReason(value: unknown): string | undefined {
@@ -86,14 +92,23 @@ function streamKind(value: unknown): string | undefined {
  * instance's getters are stored (each is read once, here), and a getter
  * that throws makes the result unreplayable.
  */
-export function encodeResult(value: unknown, { strict = false } = {}): unknown {
-  const encoded = encode(value, strict, new Set());
+export function encodeResult(
+  value: unknown,
+  { strict = false, classes }: { strict?: boolean; classes?: ResultClasses } = {},
+): unknown {
+  const names = new Map([...(classes ?? [])].map(([name, target]) => [target, name]));
+  const encoded = encode(value, strict, new Set(), names);
   return encoded === OMIT ? undefined : encoded;
 }
 
 const OMIT = Symbol('omit');
 
-function encode(value: unknown, strict: boolean, ancestors: Set<object>): unknown {
+function encode(
+  value: unknown,
+  strict: boolean,
+  ancestors: Set<object>,
+  names: Map<Function, string>,
+): unknown {
   if (value instanceof Date) {
     return { [TYPE]: 'Date', value: Number.isNaN(value.getTime()) ? null : value.toISOString() };
   }
@@ -106,6 +121,7 @@ function encode(value: unknown, strict: boolean, ancestors: Set<object>): unknow
     }
     return { [TYPE]: 'Bytes', view: 'Uint8Array', value: base64 };
   }
+  const name = isObject(value) ? classNameOf(value, names) : undefined;
   if (isObject(value) && typeof value.toJSON === 'function') {
     value = value.toJSON();
   }
@@ -143,7 +159,7 @@ function encode(value: unknown, strict: boolean, ancestors: Set<object>): unknow
   ancestors.add(object);
   try {
     const item = (entry: unknown) => {
-      const encoded = encode(entry, strict, ancestors);
+      const encoded = encode(entry, strict, ancestors, names);
       return encoded === OMIT ? null : encoded;
     };
 
@@ -159,29 +175,33 @@ function encode(value: unknown, strict: boolean, ancestors: Set<object>): unknow
 
     const members: Record<string, unknown> = {};
     for (const key of strict ? fieldKeys(object) : Object.keys(object)) {
-      const encoded = encode(strict ? read(object, key) : object[key], strict, ancestors);
+      const encoded = encode(strict ? read(object, key) : object[key], strict, ancestors, names);
       if (encoded !== OMIT) {
         assign(members, key, encoded);
       }
     }
 
-    // An object that happens to use the tag key is wrapped, so it can't pass for a tagged value.
-    return TYPE in members ? { [TYPE]: 'Object', value: members } : members;
+    // An object that happens to use a tag key is wrapped, so it can't pass for a tagged value.
+    const encoded = TYPE in members || CLASS in members ? { [TYPE]: 'Object', value: members } : members;
+    return name === undefined ? encoded : { ...encoded, [CLASS]: name };
   } finally {
     ancestors.delete(object);
   }
 }
 
-/** The inverse of `encodeResult()`. */
-export function decodeResult(value: unknown): unknown {
+/** The inverse of `encodeResult()`. An instance of a class that `classes` lacks is a plain object. */
+export function decodeResult(value: unknown, classes?: ResultClasses): unknown {
+  const decode = (entry: unknown) => decodeResult(entry, classes);
   if (Array.isArray(value)) {
-    return value.map(decodeResult);
+    return value.map(decode);
   }
   if (!isObject(value)) {
     return value;
   }
 
-  const tagged = value as { [TYPE]?: unknown; value?: any; view?: unknown };
+  const { [CLASS]: name, ...rest } = value;
+  const target = classes?.get(name);
+  const tagged = rest as { [TYPE]?: unknown; value?: any; view?: unknown };
   switch (tagged[TYPE]) {
     case 'Date':
       return new Date(tagged.value ?? Number.NaN);
@@ -192,27 +212,35 @@ export function decodeResult(value: unknown): unknown {
       return tagged.view === 'Uint8Array' ? new Uint8Array(bytes) : bytes;
     }
     case 'Map':
-      return new Map(tagged.value.map(([k, v]: [unknown, unknown]) => [decodeResult(k), decodeResult(v)]));
+      return new Map(tagged.value.map(([k, v]: [unknown, unknown]) => [decode(k), decode(v)]));
     case 'Set':
-      return new Set(tagged.value.map(decodeResult));
+      return new Set(tagged.value.map(decode));
     case 'Object':
-      return decodeMembers(tagged.value);
+      return decodeMembers(tagged.value, decode, target);
     default:
-      return decodeMembers(value);
+      return decodeMembers(rest, decode, target);
   }
 }
 
-function decodeMembers(value: Record<string, unknown>) {
-  const members: Record<string, unknown> = {};
+/** Sets the members on an object of class `target`, without calling its constructor. */
+function decodeMembers(
+  value: Record<string, unknown>,
+  decode: (entry: unknown) => unknown,
+  target?: Function,
+) {
+  const members: Record<string, unknown> = target ? Object.create(target.prototype) : {};
   for (const key of Object.keys(value)) {
-    assign(members, key, decodeResult(value[key]));
+    assign(members, key, decode(value[key]));
   }
   return members;
 }
 
-/** Plain assignment, except that an own `__proto__` key stays a key instead of setting the prototype. */
+/**
+ * Plain assignment, except that a key the target inherits becomes its own: `__proto__` would
+ * set the prototype, and a class's getter without a setter would throw.
+ */
 function assign(target: Record<string, unknown>, key: string, value: unknown) {
-  if (key === '__proto__') {
+  if (key in target) {
     Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true });
   } else {
     target[key] = value;
@@ -240,6 +268,15 @@ function fieldKeys(object: object): string[] {
     }
   }
   return keys;
+}
+
+/** The name of the nearest class of `object` that has one. */
+function classNameOf(object: object, names: Map<Function, string>): string | undefined {
+  let proto = Object.getPrototypeOf(object);
+  while (proto !== null && !names.has(proto.constructor)) {
+    proto = Object.getPrototypeOf(proto);
+  }
+  return names.get(proto?.constructor);
 }
 
 /** A strict-mode read, where a getter that throws makes the result unreplayable. */
