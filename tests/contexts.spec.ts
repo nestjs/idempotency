@@ -4,6 +4,7 @@
  * GraphQL and RPC errors become records.
  */
 import { BadRequestException, HttpException, type ExecutionContext } from '@nestjs/common';
+import { ObjectType } from '@nestjs/graphql';
 import { RpcException } from '@nestjs/microservices';
 import { lastValueFrom } from 'rxjs';
 import { Unreplayable } from '../lib/contexts/context.adapter.js';
@@ -201,6 +202,13 @@ describe('RpcContextAdapter', () => {
   });
 });
 
+/** Two classes of one type name, as in the schemas of a public and an admin endpoint. */
+const receipts = [1, 2].map(() => {
+  @ObjectType()
+  class Receipt {}
+  return Receipt;
+});
+
 describe('GraphqlContextAdapter', () => {
   let adapter: GraphqlContextAdapter;
   /** The GraphQLError class the adapter loaded (the test's own `graphql` import may be another copy). */
@@ -248,6 +256,16 @@ describe('GraphqlContextAdapter', () => {
     const path = { key: 'second', typename: 'Payment', prev: { key: 0, prev: { key: 'batch', prev: undefined } } };
     expect(adapter.keySuffix(field({}, { path }))).toBe('batch.0.second');
     expect(adapter.keySuffix(field({}))).toBe('');
+  });
+
+  it('replays an instance of the same class when two schemas have a type of one name', async () => {
+    for (const Receipt of receipts) {
+      const captured = adapter.captureSuccess(field({}), new Receipt(), always);
+      const replayed = await lastValueFrom(
+        adapter.replay(field({}), captured as IdempotencyStoredResponse),
+      );
+      expect(replayed).toBeInstanceOf(Receipt);
+    }
   });
 
   it('stores a GraphQLError with a deliberate code as a 400, and one without as a 500', () => {

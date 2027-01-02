@@ -21,7 +21,7 @@ import { STATUS_CODES } from 'node:http';
 import type { Observable } from 'rxjs';
 import type { IdempotencyStoredResponse } from '../interfaces/idempotency-store.interface.js';
 import type { IdempotencyContextType } from '../interfaces/idempotent-options.interface.js';
-import { encodeResult, unreplayableReason } from '../utils/result.util.js';
+import { encodeResult, unreplayableReason, type ResultClasses } from '../utils/result.util.js';
 import type { IdempotencyErrorCode } from '../interfaces/idempotency-error-code.interface.js';
 
 /** A result that can't be stored and replayed, and why (logged once per handler). */
@@ -247,7 +247,7 @@ export function rebuildHttpException(stored: IdempotencyStoredResponse): HttpExc
 export function successCapture(
   value: unknown,
   opts: CaptureOptions,
-  { strict = false } = {},
+  { strict = false, classes }: { strict?: boolean; classes?: ResultClasses } = {},
 ): Capture {
   const reason = unreplayableReason(value);
   if (reason) {
@@ -256,7 +256,7 @@ export function successCapture(
   if (!opts.storeIf(200)) {
     return null;
   }
-  return { status: 200, headers: {}, body: encodeResult(value, { strict }) };
+  return { status: 200, headers: {}, body: encodeResult(value, { strict, classes }) };
 }
 
 export function unsupportedSource(type: string, source: unknown): Error {

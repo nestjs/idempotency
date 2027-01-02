@@ -173,6 +173,61 @@ describe('encodeResult() and decodeResult()', () => {
       );
     });
 
+    describe('of a class in `classes`', () => {
+      const classes = new Map<string, Function>([['Money', Money]]);
+      const throughClassStore = <T>(value: T, known = classes) =>
+        decodeResult(
+          JSON.parse(JSON.stringify(encodeResult(value, { strict: true, classes }))),
+          known,
+        ) as T;
+
+      it('is restored as an instance, which keeps the values its getters had', () => {
+        const { total, lines, rates, paid } = throughClassStore({
+          total: new Money(1250),
+          lines: [new Refund(100)],
+          rates: new Map([['EUR', new Money(1)]]),
+          paid: new Set([new Money(2)]),
+        });
+
+        expect(total).toBeInstanceOf(Money);
+        expect(total.format()).toBe('12.50 EUR');
+        expect(rates.get('EUR')).toBeInstanceOf(Money);
+        expect([...paid][0]).toBeInstanceOf(Money);
+        // `Refund` isn't in `classes`: the nearest parent class is, and the getter's value stays.
+        expect(lines[0]).toBeInstanceOf(Money);
+        expect(lines[0].label).toBe('refund');
+      });
+
+      it('is restored as an instance with the members its toJSON() returns', () => {
+        class Fee extends Money {
+          readonly internal = true;
+          toJSON() {
+            return { cents: this.cents };
+          }
+        }
+
+        const fee = throughClassStore(new Fee(50));
+        expect(fee.format()).toBe('0.50 EUR');
+        expect(fee.internal).toBeUndefined();
+      });
+
+      it('is a plain object once the app no longer has the class', () => {
+        const restored = throughClassStore(new Money(1250), new Map());
+        expect(Object.getPrototypeOf(restored)).toBe(Object.prototype);
+        expect(restored).toEqual({ cents: 1250, formatted: '12.50 EUR', label: 'money' });
+      });
+
+      it("doesn't take an object's own member for the tag", () => {
+        const lookalike = { __idempotencyClass: 'Money' };
+        const restored = throughClassStore(lookalike);
+        expect(restored).not.toBeInstanceOf(Money);
+        expect(restored).toEqual(lookalike);
+
+        const tagged = Object.assign(new Money(1), { __idempotencyType: 'Date' });
+        expect(throughClassStore(tagged).__idempotencyType).toBe('Date');
+      });
+    });
+
     it('otherwise leaves them out, as JSON.stringify does', () => {
       class Unloaded {
         id = 1;

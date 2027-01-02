@@ -1,9 +1,10 @@
 import type { ExecutionContext } from '@nestjs/common';
+import type * as NestGraphQL from '@nestjs/graphql';
 import type * as GraphQL from 'graphql';
 import { of, throwError, type Observable } from 'rxjs';
 import type { IdempotencyStoredResponse } from '../interfaces/idempotency-store.interface.js';
 import { DEFAULT_KEY_FIELD } from '../idempotency.constants.js';
-import { decodeResult } from '../utils/result.util.js';
+import { decodeResult, type ResultClasses } from '../utils/result.util.js';
 import {
   captureHttpOrUnknownError,
   pick,
@@ -33,21 +34,42 @@ function fieldPath(path: GraphQL.GraphQLResolveInfo['path'] | undefined) {
 }
 
 /**
+ * The classes of the app's object types, by type name. Nest tells the types
+ * of a union or an interface apart by the class of the value, and so can the
+ * app's own `resolveType()`, so a replay returns an instance of that class.
+ */
+function objectTypes({ TypeMetadataStorage }: typeof NestGraphQL): ResultClasses {
+  const types = new Map<string, Function>();
+  for (const { name, target } of TypeMetadataStorage.getObjectTypesMetadata()) {
+    // Two schemas of an app can each have a type of this name (`registerIn`).
+    let key = name;
+    while (types.has(key)) {
+      key += "'";
+    }
+    types.set(key, target);
+  }
+  return types;
+}
+
+/**
  * GraphQL resolvers (`@Mutation()` + `@Idempotent()`). Idempotency is per
  * *field*: each idempotent mutation in an operation gets its own record at
  * `<scope>:<key>:<fieldPath>`, where the field path uses the response key
  * (alias), so `a: pay(...)` and `b: pay(...)` sharing one header key are
  * two separate, individually replayable records.
  *
- * `graphql` is loaded lazily, so it stays an optional peer dependency.
+ * `graphql` and `@nestjs/graphql` are loaded lazily, so they stay optional
+ * peer dependencies.
  */
 export class GraphqlContextAdapter implements IdempotencyContextAdapter {
   readonly type = 'graphql';
   readonly sendsEveryValue = false;
   private graphql?: typeof GraphQL;
+  private classes?: ResultClasses;
 
   async prepare() {
     this.graphql ??= await import('graphql');
+    this.classes ??= objectTypes(await import('@nestjs/graphql'));
   }
 
   private args(context: ExecutionContext) {
@@ -101,7 +123,7 @@ export class GraphqlContextAdapter implements IdempotencyContextAdapter {
   captureSuccess(_context: ExecutionContext, value: unknown, opts: CaptureOptions) {
     // Strict: GraphQL awaits promises and calls functions it finds in the
     // result, so a result holding any can't be replayed from a copy.
-    return successCapture(value, opts, { strict: true });
+    return successCapture(value, opts, { strict: true, classes: this.classes });
   }
 
   captureError(error: unknown, opts: CaptureOptions): IdempotencyStoredResponse | null {
@@ -149,7 +171,7 @@ export class GraphqlContextAdapter implements IdempotencyContextAdapter {
 
     // A per-field replay can't set a response header (other fields in the
     // same operation may have executed); see README.
-    return of(decodeResult(stored.body));
+    return of(decodeResult(stored.body, this.classes));
   }
 
   reject(_context: ExecutionContext, rejection: IdempotencyRejection): Error {
